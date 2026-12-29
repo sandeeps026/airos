@@ -139,7 +139,12 @@ void interrupt_dispatch(InterruptFrame *frame) {
         kprintf("  RCX = %p   RDX = %p\n", (void *)frame->rcx, (void *)frame->rdx);
         kprintf("  RSI = %p   RDI = %p\n", (void *)frame->rsi, (void *)frame->rdi);
         if (frame->vector == 14) {
+            uint64_t ec = frame->error_code;
             kprintf("  CR2 (faulting address) = %p\n", (void *)read_cr2());
+            kprintf("  #PF reason: %s | %s | %s\n",
+                    (ec & 1) ? "Protection violation" : "Page not present",
+                    (ec & 2) ? "Write" : "Read",
+                    (ec & 4) ? "User mode (Ring 3)" : "Supervisor mode (Ring 0)");
         }
         kprintf("\n  System halted. Reset the VM to reboot.\n");
         while (1) {
@@ -152,6 +157,10 @@ void interrupt_dispatch(InterruptFrame *frame) {
     uint8_t irq = (uint8_t)(frame->vector - 32);
     if (irq == 0) {
         pit_handle_irq();
+        /* Send EOI BEFORE context switching so timer IRQs keep firing! */
+        pic_send_eoi(irq);
+        sched_on_tick();
+        return;
     } else if (irq == 1) {
         kbd_handle_irq();
     } else if (irq == 4) {

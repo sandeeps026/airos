@@ -10,6 +10,7 @@
  * ========================================================================== */
 
 #include "include/kernel.h"
+#include "include/ports.h"
 
 /* Manage up to 128 MiB (matches Stage 2's identity-mapped page tables) */
 #define PMM_MAX_BYTES   (128ULL * 1024ULL * 1024ULL)
@@ -86,6 +87,7 @@ void pmm_reserve_range(uint64_t start, uint64_t end) {
 }
 
 uint64_t pmm_alloc_frame(void) {
+    uint64_t flags = irq_save();
     for (uint64_t i = 0; i < PMM_BITMAP_SIZE; i++) {
         if (bitmap[i] == 0xFF) continue;
         for (int b = 0; b < 8; b++) {
@@ -93,21 +95,28 @@ uint64_t pmm_alloc_frame(void) {
             if (!bit_test(frame)) {
                 bit_set(frame);
                 used_frames++;
+                irq_restore(flags);
                 return frame * PAGE_SIZE;
             }
         }
     }
+    irq_restore(flags);
     return 0; /* Out of physical memory */
 }
 
 void pmm_free_frame(uint64_t phys_addr) {
     if (phys_addr == 0 || (phys_addr % PAGE_SIZE) != 0) return;
+    uint64_t flags = irq_save();
     uint64_t frame = phys_addr / PAGE_SIZE;
-    if (frame >= total_frames) return;
+    if (frame >= total_frames) {
+        irq_restore(flags);
+        return;
+    }
     if (bit_test(frame)) {
         bit_clear(frame);
         used_frames--;
     }
+    irq_restore(flags);
 }
 
 uint64_t pmm_total_bytes(void)  { return total_frames * PAGE_SIZE; }

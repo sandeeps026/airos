@@ -48,7 +48,7 @@ impl Color {
     }
 }
 
-/// Memory statistics returned by C (`struct MemStats`).
+/// Memory & VMM statistics returned by C (`struct MemStats`).
 #[repr(C, packed)]
 #[derive(Copy, Clone, Default)]
 pub struct MemStats {
@@ -63,6 +63,8 @@ pub struct MemStats {
     pub heap_allocs: u64,
     pub kernel_start: u64,
     pub kernel_end: u64,
+    pub cr3: u64,
+    pub vmm_table_pages: u64,
 }
 
 /// BIOS E820 entry (`struct E820Entry`).
@@ -73,6 +75,18 @@ pub struct E820Entry {
     pub length: u64,
     pub region_type: u32,
     pub acpi_ext: u32,
+}
+
+/// CMOS Real-Time Clock struct (`struct RtcTime`).
+#[repr(C, packed)]
+#[derive(Copy, Clone, Default)]
+pub struct RtcTime {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
 }
 
 // Raw C symbols exported from `kernel/kmain.c`
@@ -91,6 +105,19 @@ extern "C" {
     pub fn k_free(ptr: *mut u8);
     fn k_cpuid(leaf: u32, subleaf: u32, out: *mut u32);
     fn k_run_tasks_demo();
+    fn k_sched_spawn_counter(name: *const u8, len: usize) -> i32;
+    fn k_sched_ps();
+    fn k_sched_kill(pid: u32) -> bool;
+    fn k_vmm_demo();
+    fn k_usermode_demo();
+    fn k_usermode_fault();
+    fn k_rtc_read(out: *mut RtcTime);
+    fn k_pci_list();
+    fn k_disk_list();
+    fn k_disk_write(name: *const u8, nlen: usize, data: *const u8, dlen: usize) -> bool;
+    fn k_disk_cat(name: *const u8, nlen: usize) -> bool;
+    fn k_disk_rm(name: *const u8, nlen: usize) -> bool;
+    fn k_trigger_null_pf();
     fn k_trigger_div0();
     fn k_reboot() -> !;
     fn k_halt() -> !;
@@ -139,7 +166,6 @@ pub fn set_color(fg: Color, bg: Color) {
     unsafe { k_set_color(fg as u8, bg as u8) };
 }
 
-/// Blocks efficiently using `hlt` until a key arrives from PS/2 or COM1 serial.
 pub fn read_key_blocking() -> u8 {
     loop {
         let k = unsafe { k_try_read_key() };
@@ -171,11 +197,7 @@ pub fn e820_count() -> u32 {
 pub fn e820_entry(index: u32) -> Option<E820Entry> {
     let mut entry = E820Entry::default();
     let ok = unsafe { k_e820_entry(index, &mut entry) };
-    if ok {
-        Some(entry)
-    } else {
-        None
-    }
+    if ok { Some(entry) } else { None }
 }
 
 pub fn cpuid(leaf: u32, subleaf: u32) -> [u32; 4] {
@@ -186,6 +208,60 @@ pub fn cpuid(leaf: u32, subleaf: u32) -> [u32; 4] {
 
 pub fn run_tasks_demo() {
     unsafe { k_run_tasks_demo() };
+}
+
+pub fn spawn_counter(name: &str) -> i32 {
+    unsafe { k_sched_spawn_counter(name.as_ptr(), name.len()) }
+}
+
+pub fn sched_ps() {
+    unsafe { k_sched_ps() };
+}
+
+pub fn sched_kill(pid: u32) -> bool {
+    unsafe { k_sched_kill(pid) }
+}
+
+pub fn vmm_demo() {
+    unsafe { k_vmm_demo() };
+}
+
+pub fn usermode_demo() {
+    unsafe { k_usermode_demo() };
+}
+
+pub fn usermode_fault() {
+    unsafe { k_usermode_fault() };
+}
+
+pub fn rtc_read() -> RtcTime {
+    let mut t = RtcTime::default();
+    unsafe { k_rtc_read(&mut t) };
+    t
+}
+
+pub fn pci_list() {
+    unsafe { k_pci_list() };
+}
+
+pub fn disk_list() {
+    unsafe { k_disk_list() };
+}
+
+pub fn disk_write(name: &str, data: &str) -> bool {
+    unsafe { k_disk_write(name.as_ptr(), name.len(), data.as_ptr(), data.len()) }
+}
+
+pub fn disk_cat(name: &str) -> bool {
+    unsafe { k_disk_cat(name.as_ptr(), name.len()) }
+}
+
+pub fn disk_rm(name: &str) -> bool {
+    unsafe { k_disk_rm(name.as_ptr(), name.len()) }
+}
+
+pub fn trigger_null_pf() {
+    unsafe { k_trigger_null_pf() };
 }
 
 pub fn trigger_div0() {

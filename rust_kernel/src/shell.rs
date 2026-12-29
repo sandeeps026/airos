@@ -1,4 +1,4 @@
-//! Interactive AirOS shell (`air> `) written in safe `#![no_std]` Rust.
+//! Interactive AirOS v0.2 shell (`air> `) written in safe `#![no_std]` Rust.
 
 use alloc::string::String;
 use alloc::vec;
@@ -18,7 +18,7 @@ pub fn run() -> ! {
     let mut bg_color = Color::Black;
 
     ffi::set_color(Color::Yellow, bg_color);
-    println!("Welcome to AirOS! Type 'help' to explore the kernel.");
+    println!("Welcome to AirOS v0.2! Type 'help' to explore the kernel.");
     ffi::set_color(fg_color, bg_color);
 
     loop {
@@ -66,7 +66,6 @@ fn read_line(history: &[String]) -> String {
                 return buf;
             }
             0x08 => {
-                // Backspace
                 if buf.pop().is_some() {
                     print!("\x08");
                 }
@@ -120,21 +119,38 @@ fn execute(line: &str, fs: &mut RamFs, fg: &mut Color, bg: &mut Color) {
     match cmd {
         "help" => cmd_help(),
         "about" => cmd_about(),
-        "uname" => println!("AirOS 0.1.0 x86_64 (BIOS -> Long Mode, ASM + C + Rust)"),
+        "uname" => println!("AirOS 0.2.0 x86_64 (4K VMM, Ring 3 Syscalls, Preemptive, ATA DiskFS)"),
+        "date" => cmd_date(),
+        "lspci" => ffi::pci_list(),
         "clear" => ffi::clear(),
         "echo" => println!("{}", rest),
         "color" => cmd_color(rest, fg, bg),
         "uptime" => cmd_uptime(),
+        "sleep" => cmd_sleep(rest),
         "mem" => cmd_mem(),
+        "vmap" => ffi::vmm_demo(),
         "cpu" => cmd_cpu(),
+        "user" => ffi::usermode_demo(),
+        "userfault" => ffi::usermode_fault(),
+        "ps" => ffi::sched_ps(),
+        "spawn" => cmd_spawn(rest),
+        "kill" => cmd_kill(rest),
         "tasks" => ffi::run_tasks_demo(),
         "ls" => cmd_ls(fs),
         "cat" => cmd_cat(fs, rest),
         "touch" => cmd_touch(fs, rest),
         "write" => cmd_write(fs, rest),
         "rm" => cmd_rm(fs, rest),
+        "diskls" => ffi::disk_list(),
+        "disksave" => cmd_disksave(rest),
+        "diskcat" => cmd_diskcat(rest),
+        "diskrm" => cmd_diskrm(rest),
         "hex" => cmd_hex(rest),
         "alloc" => cmd_alloc(rest),
+        "nullpf" => {
+            println!("Dereferencing NULL (0x0) — unmapped guard page -> #PF!");
+            ffi::trigger_null_pf();
+        }
         "panic" => panic!("User-triggered Rust kernel panic test!"),
         "div0" => {
             println!("Triggering CPU #DE Divide-by-Zero exception...");
@@ -158,37 +174,39 @@ fn execute(line: &str, fs: &mut RamFs, fg: &mut Color, bg: &mut Color) {
 }
 
 fn cmd_help() {
-    println!("AirOS Commands:");
-    println!("  help                Show this help message");
-    println!("  about               Explain the Assembly / C / Rust architecture");
-    println!("  uname               Print kernel version and architecture");
-    println!("  clear               Clear the VGA screen");
-    println!("  echo <text>         Print text back");
-    println!("  color <fg> <bg>     Change text colors (e.g. color yellow black)");
-    println!("  uptime              Show PIT timer ticks and uptime");
-    println!("  mem                 Show PMM frames, kernel heap, and BIOS E820 map");
-    println!("  cpu                 Show CPUID vendor, brand, and key features");
-    println!("  tasks               Run cooperative Assembly context_switch() demo");
-    println!("  ls                  List files in RAMFS");
-    println!("  cat <file>          Print a file from RAMFS");
-    println!("  touch <file>        Create an empty file in RAMFS");
-    println!("  write <file> <txt>  Create/overwrite a file in RAMFS");
-    println!("  rm <file>           Delete a file from RAMFS");
-    println!("  hex <addr> [len]    Hexdump raw physical memory (e.g. hex 0x7c00 32)");
-    println!("  alloc <bytes>       Test Rust Vec allocation on the C kernel heap");
-    println!("  div0                Trigger CPU #DE exception (ASM ISR -> C handler)");
-    println!("  panic               Trigger Rust #[panic_handler]");
-    println!("  reboot | halt       Reboot or power off the VM");
+    println!("AirOS v0.2 Commands:");
+    println!("  System:    help, about, uname, date, lspci, cpu, uptime, sleep <ms>");
+    println!("  Display:   clear, echo <txt>, color <fg> [bg]");
+    println!("  Memory:    mem, vmap (4K paging demo), alloc <bytes>, hex <addr> [len]");
+    println!("  Ring 3:    user (syscalls from CPL=3), userfault (Ring 3 -> #PF test)");
+    println!("  Tasks:     ps, spawn [name], kill <pid>, tasks (worker demo)");
+    println!("  RAMFS:     ls, cat <f>, touch <f>, write <f> <txt>, rm <f>");
+    println!("  DiskFS:    diskls, disksave <f> <txt>, diskcat <f>, diskrm <f>");
+    println!("  Faults:    nullpf (NULL deref #PF), div0 (#DE), panic (Rust panic)");
+    println!("  Power:     reboot, halt");
 }
 
 fn cmd_about() {
-    println!("How AirOS splits work across 3 languages:");
+    println!("AirOS v0.2 — 3-Language x86_64 Teaching OS:");
     println!("  [ASM ] boot/stage1.asm, stage2.asm, kernel/arch/*.asm");
-    println!("         16->32->64-bit transition, A20, E820, paging, ISRs, context_switch");
+    println!("         16->32->64-bit boot, GDT/TSS reload, ISRs, context_switch, Ring 3");
     println!("  [ C  ] kernel/*.c");
-    println!("         VGA, COM1 serial, IDT/PIC, PIT timer, PS/2 kbd, PMM, free-list heap");
+    println!("         VGA, COM1(IRQ4), IDT/PIC, PIT, PS/2, PMM, 4K VMM, IRQ-safe heap,");
+    println!("         preemptive round-robin scheduler, syscalls, RTC, PCI, ATA DiskFS");
     println!("  [RUST] rust_kernel/src/*.rs (#![no_std] + alloc)");
-    println!("         GlobalAlloc bridge, panic handler, RAMFS, this interactive shell");
+    println!("         GlobalAlloc bridge, panic handler, RAMFS, interactive shell");
+}
+
+fn cmd_date() {
+    let t = ffi::rtc_read();
+    let year = t.year;
+    let month = t.month;
+    let day = t.day;
+    let hour = t.hour;
+    let minute = t.minute;
+    let second = t.second;
+    println!("{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC (CMOS RTC)",
+             year, month, day, hour, minute, second);
 }
 
 fn cmd_color(args: &str, fg: &mut Color, bg: &mut Color) {
@@ -226,6 +244,34 @@ fn cmd_uptime() {
     println!("Uptime: {}.{}s ({} PIT ticks @ 100 Hz)", secs, tenths, t);
 }
 
+fn cmd_sleep(args: &str) {
+    let ms = parse_num(args).unwrap_or(200).min(5000);
+    ffi::sleep_ms(ms);
+    println!("Slept {} ms.", ms);
+}
+
+fn cmd_spawn(args: &str) {
+    let name = if args.is_empty() { "worker" } else { args };
+    let pid = ffi::spawn_counter(name);
+    if pid >= 0 {
+        println!("Spawned background task '{}' with PID {}. Run 'ps' to watch it!", name, pid);
+    } else {
+        println!("Failed to spawn task (task table full or out of heap).");
+    }
+}
+
+fn cmd_kill(args: &str) {
+    let Some(pid) = parse_num(args) else {
+        println!("Usage: kill <pid>");
+        return;
+    };
+    if ffi::sched_kill(pid as u32) {
+        println!("Marked PID {} DEAD.", pid);
+    } else {
+        println!("Cannot kill PID {} (not found or is shell).", pid);
+    }
+}
+
 fn cmd_mem() {
     let m = ffi::mem_stats();
     let k_start = m.kernel_start;
@@ -239,9 +285,13 @@ fn cmd_mem() {
     let h_total = m.heap_total;
     let h_free = m.heap_free;
     let h_allocs = m.heap_allocs;
+    let cr3 = m.cr3;
+    let pt_pages = m.vmm_table_pages;
 
     println!("Kernel image : 0x{:08x} - 0x{:08x} ({} KiB)",
              k_start, k_end, (k_end - k_start) / 1024);
+    println!("VMM (4 KiB)  : CR3 = 0x{:08x} ({} page-table frames, page 0 unmapped)",
+             cr3, pt_pages);
     println!("PMM (4 KiB)  : {} / {} frames used ({} MiB free / {} MiB managed)",
              f_used, f_total, p_free / (1024 * 1024), p_total / (1024 * 1024));
     println!("PMM used     : {} KiB", p_used / 1024);
@@ -374,6 +424,43 @@ fn cmd_rm(fs: &mut RamFs, name: &str) {
     }
 }
 
+fn cmd_disksave(args: &str) {
+    let (name, data) = match args.find(' ') {
+        Some(idx) => (&args[..idx], &args[idx + 1..]),
+        None => {
+            println!("Usage: disksave <file> <text>");
+            return;
+        }
+    };
+    if ffi::disk_write(name, data) {
+        println!("Saved {} bytes to disk file '{}' (survives reboot!).", data.len(), name);
+    } else {
+        println!("Failed to save '{}' to disk.", name);
+    }
+}
+
+fn cmd_diskcat(name: &str) {
+    if name.is_empty() {
+        println!("Usage: diskcat <file>");
+        return;
+    }
+    if !ffi::disk_cat(name) {
+        println!("Disk file not found: {}", name);
+    }
+}
+
+fn cmd_diskrm(name: &str) {
+    if name.is_empty() {
+        println!("Usage: diskrm <file>");
+        return;
+    }
+    if ffi::disk_rm(name) {
+        println!("Removed disk file '{}'.", name);
+    } else {
+        println!("Disk file not found: {}", name);
+    }
+}
+
 fn parse_num(s: &str) -> Option<u64> {
     let s = s.trim();
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
@@ -399,7 +486,6 @@ fn cmd_hex(args: &str) {
         .unwrap_or(64)
         .min(256) as usize;
 
-    // Only allow inspecting our identity-mapped 128 MiB region
     const MAX_MAPPED: u64 = 128 * 1024 * 1024;
     if addr.saturating_add(len as u64) > MAX_MAPPED {
         println!("Address out of identity-mapped 128 MiB range.");

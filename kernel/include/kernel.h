@@ -51,6 +51,11 @@ uint64_t read_cr2(void);
 void     read_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t out[4]);
 void     context_switch(uint64_t *old_rsp, uint64_t new_rsp);
 
+/* GDT & TSS (kernel/gdt.c) */
+void     gdt_init(void);
+void     tss_set_rsp0(uint64_t rsp0);
+uint64_t tss_default_rsp0(void);
+
 /* Serial (COM1 @ 0x3F8) */
 void serial_init(void);
 void serial_enable_irq(void);
@@ -108,7 +113,19 @@ uint64_t pmm_free_bytes(void);
 uint64_t pmm_total_frames(void);
 uint64_t pmm_used_frames(void);
 
-/* Kernel Heap (first-fit free-list allocator backing C & Rust!) */
+/* Virtual Memory Manager (4-level 4 KiB paging) */
+#define VMM_PRESENT  (1ULL << 0)
+#define VMM_WRITABLE (1ULL << 1)
+#define VMM_USER     (1ULL << 2)
+void     vmm_init(void);
+void     vmm_map_page(uint64_t virt, uint64_t phys, uint64_t flags);
+void     vmm_unmap_page(uint64_t virt);
+uint64_t vmm_virt_to_phys(uint64_t virt);
+uint64_t vmm_cr3(void);
+uint64_t vmm_table_pages(void);
+void     vmm_run_demo(void);
+
+/* Kernel Heap (IRQ-safe first-fit free-list allocator backing C & Rust!) */
 void   heap_init(uint64_t start_addr, size_t size_bytes);
 void  *kmalloc(size_t size, size_t align);
 void   kfree(void *ptr);
@@ -117,13 +134,76 @@ size_t heap_used_bytes(void);
 size_t heap_free_bytes(void);
 size_t heap_alloc_count(void);
 
-/* Cooperative multitasking demo (kernel/tasks.c) */
-void tasks_run_demo(void);
+/* Preemptive Round-Robin Scheduler (kernel/sched.c) */
+typedef enum {
+    TASK_UNUSED = 0,
+    TASK_READY,
+    TASK_RUNNING,
+    TASK_SLEEPING,
+    TASK_DEAD,
+} TaskState;
+
+typedef struct {
+    uint32_t  pid;
+    TaskState state;
+    char      name[20];
+    uint64_t  rsp;
+    uint8_t  *stack_base;
+    void    (*entry)(void *);
+    void     *arg;
+    uint64_t  ticks_total;
+    uint64_t  wake_tick;
+    uint64_t  switches;
+    uint64_t  counter;
+} TaskControlBlock;
+
+void     sched_init(void);
+void     sched_preempt_disable(void);
+void     sched_preempt_enable(void);
+uint32_t sched_current_pid(void);
+int      sched_spawn(const char *name, void (*entry)(void *), void *arg);
+int      sched_spawn_counter(const char *name);
+void     sched_yield(void);
+void     sched_sleep_ms(uint64_t ms);
+void     sched_exit(void);
+bool     sched_kill(uint32_t pid);
+void     sched_on_tick(void);
+void     sched_print_ps(void);
+void     tasks_run_demo(void);
+
+/* Syscalls & Ring 3 User Mode (kernel/syscall.c) */
+void     syscall_init(void);
+uint64_t syscall_dispatch(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3);
+void     usermode_run_demo(void);
+void     usermode_run_fault_demo(void);
+
+/* CMOS Real-Time Clock (kernel/rtc.c) */
+typedef struct __attribute__((packed)) {
+    uint16_t year;
+    uint8_t  month;
+    uint8_t  day;
+    uint8_t  hour;
+    uint8_t  minute;
+    uint8_t  second;
+} RtcTime;
+void rtc_read(RtcTime *out);
+
+/* PCI Configuration Space Scanner (kernel/pci.c) */
+void pci_list_devices(void);
+
+/* ATA PIO Disk Driver + Persistent DiskFS (kernel/ata.c) */
+bool ata_init(void);
+bool ata_read_sector(uint32_t lba, uint8_t *buf);
+bool ata_write_sector(uint32_t lba, const uint8_t *buf);
+void diskfs_list(void);
+bool diskfs_write(const char *name, const char *data, size_t len);
+bool diskfs_cat(const char *name);
+bool diskfs_remove(const char *name);
 
 /* Rust kernel entry point (rust_kernel/src/lib.rs) */
 void rust_kernel_main(void);
 
-/* C -> Rust FFI structs & functions */
+/* C -> Rust FFI structs */
 typedef struct __attribute__((packed)) {
     uint64_t phys_total;
     uint64_t phys_used;
@@ -136,6 +216,8 @@ typedef struct __attribute__((packed)) {
     uint64_t heap_allocs;
     uint64_t kernel_start;
     uint64_t kernel_end;
+    uint64_t cr3;
+    uint64_t vmm_table_pages;
 } MemStats;
 
 #endif

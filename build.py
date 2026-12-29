@@ -39,7 +39,7 @@ OBJ_DIR = BUILD_DIR / "obj"
 
 SECTOR_SIZE = 512
 STAGE2_SECTORS = 8
-MIN_IMAGE_BYTES = 1474560  # 1.44 MiB floppy-sized image for wide VM compatibility
+MIN_IMAGE_BYTES = 2 * 1024 * 1024  # 2 MiB image (LBA 2048+ holds persistent DiskFS)
 
 
 def find_tool(names: list[str], extra_paths: list[str]) -> str | None:

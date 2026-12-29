@@ -10,6 +10,7 @@
  * ========================================================================== */
 
 #include "include/kernel.h"
+#include "include/ports.h"
 
 typedef struct HeapBlock {
     size_t size;              /* Usable payload bytes after this header */
@@ -50,6 +51,7 @@ static size_t align_up(size_t val, size_t align) {
 }
 
 void *kmalloc(size_t size, size_t align) {
+    uint64_t flags = irq_save();
     if (size == 0) size = 1;
     if (align < 8) align = 8;
 
@@ -82,19 +84,23 @@ void *kmalloc(size_t size, size_t align) {
             tag->block = curr;
             tag->magic = ALLOC_TAG_MAGIC;
 
+            irq_restore(flags);
             return (void *)usr;
         }
         curr = curr->next;
     }
 
+    irq_restore(flags);
     return NULL; /* Out of heap memory */
 }
 
 void kfree(void *ptr) {
     if (!ptr) return;
+    uint64_t flags = irq_save();
 
     AllocTag *tag = (AllocTag *)((uintptr_t)ptr - sizeof(AllocTag));
     if (tag->magic != ALLOC_TAG_MAGIC) {
+        irq_restore(flags);
         return; /* Ignore invalid free */
     }
     HeapBlock *block = tag->block;
@@ -116,6 +122,7 @@ void kfree(void *ptr) {
             curr = curr->next;
         }
     }
+    irq_restore(flags);
 }
 
 size_t heap_total_bytes(void) { return total_bytes; }
